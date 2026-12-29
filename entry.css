@@ -1,0 +1,33 @@
+#bili-export-entry {
+  box-sizing: border-box;
+  display: inline-block;
+  align-self: center;
+  flex: none;
+  min-height: 36px;
+  margin-inline-start: 8px;
+  padding: 0 14px 0 38px;
+  border: 0;
+  border-radius: 9px;
+  background: #392131 url("chrome-extension://__MSG_@@extension_id__/icon.png") 8px center / 26px 26px no-repeat;
+  color: #fff6fa;
+  font: 600 14px/36px "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+body > #bili-export-entry {
+  position: fixed;
+  top: 84px;
+  right: 24px;
+  z-index: 2147483646;
+  box-shadow: 0 3px 14px #29122238;
+}
+
+#bili-export-entry:hover {
+  background-color: #642a49;
+}
+
+#bili-export-entry:focus-visible {
+  outline: 3px solid #e85e99;
+  outline-offset: 2px;
+}
