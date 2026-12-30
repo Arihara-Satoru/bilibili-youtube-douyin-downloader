@@ -43,7 +43,7 @@ function mountPanel(source, sheet) {
           <img class="poster" width="82" height="52" alt="" hidden>
           <div><h2 class="title"></h2><p class="duration"></p></div>
         </section>
-        <form id="bili-export-form" hidden>
+        <form id="bili-export-form" method="dialog" hidden>
           <fieldset class="controls">
             <label class="field">保存内容
               <select name="mode">
@@ -113,11 +113,10 @@ function mountPanel(source, sheet) {
   find('.mark').src = new URL('icon.png', import.meta.url);
   find('.poster').addEventListener('error', ({ currentTarget }) => { currentTarget.hidden = true; });
   find('.close').addEventListener('click', close);
+  panel.addEventListener('click', event => event.stopPropagation());
   panel.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      close();
-    }
+    event.stopPropagation();
+    if (event.key === 'Escape') close();
   });
   fields.mode.addEventListener('change', syncMode);
   fields.quality.addEventListener('change', syncMode);
@@ -190,7 +189,7 @@ function mountPanel(source, sheet) {
   function playbackHint() {
     try {
       const range = clipRange(fields.start.value, fields.end.value, video.duration);
-      return `按 1 倍速保存，预计用时 ${clock(Math.ceil(range.end - range.start))}。请保持标签页可见，期间不要切换视频或拖动进度。`;
+      return `播放器将从 ${clock(range.start, true)} 开始，以 1 倍速保存，预计用时 ${clock(Math.ceil(range.end - range.start))}。切到后台会暂停，返回后自动继续。保存时请勿拖动进度或切换视频。`;
     } catch (error) {
       return error.message;
     }
@@ -272,9 +271,10 @@ function mountPanel(source, sheet) {
         ...picture, audioFile, mode, range, signal: controller?.signal,
         videoFormat: fields.videoFormat.value.toLowerCase(),
         audioFormat: fields.audioFormat.value.toLowerCase(),
-        onProgress(kind, amount) {
+        onProgress(kind, amount, paused) {
           progress.value = amount;
-          showStatus(`正在处理${kind} · ${Math.floor(amount * 100)}%`);
+          const status = paused ? '已暂停，返回视频页后自动继续' : '正在处理' + kind;
+          showStatus(`${status} · ${Math.floor(amount * 100)}%`);
         },
       });
 

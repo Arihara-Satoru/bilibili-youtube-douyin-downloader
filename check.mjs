@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { fetchVideo, loadVideo, videoPage } from './bilibili.mjs';
 import { currentPage, loadVideo as loadPageVideo, pictureSource, playerFor } from './platforms.mjs';
-import { clipRange, clock, exportMedia, parseTime, waitForFrame } from './media.mjs';
+import { clipRange, clock, exportMedia, parseTime, waitForFrame, writeFrames } from './media.mjs';
 import { ALL_FORMATS, BlobSource, Input } from './vendor/mediabunny.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('manifest.json', import.meta.url), 'utf8'));
@@ -140,6 +140,64 @@ try {
   globalThis.VideoFrame = originalFrame;
 }
 
+// Hide the tab while waiting for the next frame, then resume at the last encoded timestamp.
+const recordingPlayer = Object.assign(new EventTarget(), player, {
+  mediaKeys: null, currentTime: 8, paused: true, playbackRate: 1.5,
+  pause() { this.paused = true; },
+  async play() { this.paused = false; },
+  requestVideoFrameCallback(callback) { this.nextFrame = callback; return 1; },
+  cancelVideoFrameCallback() { this.nextFrame = undefined; },
+});
+const canvas = { getContext: () => ({ drawImage() {}, getImageData() {} }) };
+const times = [];
+const frames = { add: (start, length) => times.push([start, length]), close() {} };
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const tab = Object.assign(new EventTarget(), { querySelector: () => recordingPlayer });
+globalThis.location = { href: 'https://www.youtube.com/watch?v=example_123' };
+globalThis.document = tab;
+try {
+  const { playback } = await pictureSource(currentPage(), {
+    player: recordingPlayer, src: recordingPlayer.currentSrc,
+  }, { width: 320, height: 180 });
+  const save = () => writeFrames(playback, canvas, frames, { start: 2, end: 4 }, AbortSignal.timeout(2000));
+  const saving = save();
+  await tick();
+  recordingPlayer.nextFrame(0, { mediaTime: 3 });
+  await tick();
+  recordingPlayer.currentTime = 3.1;
+  tab.hidden = true;
+  tab.dispatchEvent(new Event('visibilitychange'));
+  await tick();
+  assert.equal(recordingPlayer.paused, true);
+  assert.equal(recordingPlayer.nextFrame, undefined);
+  tab.hidden = false;
+  tab.dispatchEvent(new Event('visibilitychange'));
+  await tick();
+  assert.equal(recordingPlayer.currentTime, 3);
+  recordingPlayer.nextFrame(0, { mediaTime: 4 });
+  await saving;
+  assert.deepEqual(times, [[0, 1], [1, 1]]);
+  assert.equal(recordingPlayer.currentTime, 8);
+  assert.equal(recordingPlayer.playbackRate, 1.5);
+  assert.equal(recordingPlayer.paused, true);
+
+  // A site can reuse the same video element and blob URL for another item.
+  const switched = save();
+  await tick();
+  tab.hidden = true;
+  tab.dispatchEvent(new Event('visibilitychange'));
+  await tick();
+  location.href = 'https://www.youtube.com/watch?v=abcdefghijk';
+  recordingPlayer.currentTime = 5;
+  tab.hidden = false;
+  tab.dispatchEvent(new Event('visibilitychange'));
+  await assert.rejects(switched, /已切换/);
+  assert.equal(recordingPlayer.currentTime, 5);
+} finally {
+  delete globalThis.location;
+  delete globalThis.document;
+}
+
 const page = videoPage('https://www.bilibili.com/video/BV1234567890/?p=2');
 assert.equal(page.page, 2);
 assert.throws(() => videoPage('https://example.org/video/BV1234567890'));
@@ -218,4 +276,4 @@ const [videoOnly] = await exportMedia({ ...request, mode: 'video', videoFormat: 
 assert.deepEqual((await inspect(videoOnly)).types, ['video']);
 await assert.rejects(exportMedia({ ...request, mode: 'merge', audioFile: `${cdn}/audio` }), /本地音频/);
 
-console.log('通过：三站入口、抖音作品匹配、YouTube 画质和切换、分 P、镜像重试、选段、MP4 静音导出和 MKV/WAV 分轨及合并。');
+console.log('通过：三站入口、抖音作品匹配、YouTube 画质和切换、切页暂停续存、分 P、镜像重试、选段、MP4 静音导出和 MKV/WAV 分轨及合并。');

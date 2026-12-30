@@ -38,14 +38,20 @@ export function playerFor(source, root = document) {
   return root.querySelector('#movie_player video') ?? root.querySelector('video.html5-main-video');
 }
 
-function checkPlayer(source, player) {
-  if (currentPage()?.key !== source.key || playerFor(source) !== player) {
+const adSelector = '.ad-showing, .ad-interrupting';
+
+function matchesPlayer(source, player, src) {
+  return currentPage()?.key === source.key && playerFor(source) === player && player?.currentSrc === src;
+}
+
+function checkPlayer(source, player, src = player?.currentSrc) {
+  if (!matchesPlayer(source, player, src)) {
     throw new Error('视频已切换，请重新打开下载面板。');
   }
   if (!player || !player.videoWidth || !player.videoHeight || player.readyState < 2) {
     throw new Error('请先播放视频，等画面出现后再重新读取。');
   }
-  if (player.closest('.ad-showing, .ad-interrupting')) throw new Error('请等广告结束后重新读取。');
+  if (player.closest(adSelector)) throw new Error('请等广告结束后重新读取。');
   if (player.mediaKeys) throw new Error('当前视频使用了受保护的播放方式，无法保存。');
   if (!Number.isFinite(player.duration) || player.duration <= 0) throw new Error('请打开有固定时长的视频。');
 }
@@ -113,12 +119,15 @@ export async function loadVideo(source) {
 
 export async function pictureSource(source, video, quality) {
   if (!source.site) return { videoFile: await bili.fetchVideo(source, video.cid, quality.key) };
-  checkPlayer(source, video.player);
-  if (video.src !== video.player.currentSrc) throw new Error('视频源已切换，请重新打开面板。');
+  const { player, src } = video;
+  checkPlayer(source, player, src);
   if (quality.url) return { videoUrl: quality.url };
-  const player = video.player;
   if (quality.width > player.videoWidth + 1 || quality.height > player.videoHeight + 1) {
     throw new Error('播放画质已变化，请重新打开面板读取分辨率。');
   }
-  return { playback: { player, quality, check: () => checkPlayer(source, player) } };
+  return { playback: {
+    player, quality,
+    check: () => checkPlayer(source, player, src),
+    canControl: () => matchesPlayer(source, player, src) && !player.closest(adSelector),
+  } };
 }

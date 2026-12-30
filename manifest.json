@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "三站视频下载",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "保存 B 站、YouTube 和抖音的视频画面，支持选段、格式转换和本地音频合并。",
   "permissions": ["activeTab", "scripting"],
   "background": {

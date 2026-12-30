@@ -31,7 +31,7 @@ export function waitForFrame(player, signal, after) {
     let frameId;
     let poll;
     const timeout = setTimeout(() => finish(null, '播放器长时间没有画面，请检查播放状态。'), 20000);
-    const abort = () => finish(null, '已取消保存。');
+    const abort = () => finish(null, signal.reason);
     const ended = () => finish(player.duration);
     const seeked = () => finish(player.currentTime);
     const failed = () => finish(null, '播放已中断，请重新打开视频。');
@@ -46,7 +46,7 @@ export function waitForFrame(player, signal, after) {
       player.removeEventListener('seeking', interrupted);
       player.removeEventListener('emptied', failed);
       signal.removeEventListener('abort', abort);
-      if (error) reject(new Error(error));
+      if (error) reject(typeof error === 'string' ? new Error(error) : error);
       else resolve(time);
     }
     if (signal.aborted) return abort();
@@ -77,48 +77,85 @@ export function waitForFrame(player, signal, after) {
   });
 }
 
-async function writeFrames({ player, check }, canvas, frames, range, signal, onProgress) {
+export async function writeFrames({ player, check, canControl }, canvas, frames, range, signal, onProgress) {
   const context = canvas.getContext('2d', { alpha: false });
-  const { currentTime, paused, playbackRate, loop, currentSrc } = player;
+  const { currentTime, paused, playbackRate, loop } = player;
   const length = range.end - range.start;
-  if (document.hidden) throw new Error('请在当前视频标签页内开始保存。');
-  if (signal.aborted) throw new Error('已取消保存。');
-  check();
-  try {
-    player.pause();
+  let cursor = 0;
+  let recording;
+  let wake;
+
+  function visibilityChanged() {
+    if (recording && !recording.signal.aborted && (document.hidden || signal.aborted)) {
+      recording.abort();
+      if (canControl()) player.pause();
+    }
+    if (!document.hidden || signal.aborted) wake?.();
+  }
+
+  async function recordVisiblePart(active) {
+    if (player.seeking && canControl()) await waitForFrame(player, active);
+    check();
     player.loop = false;
     player.playbackRate = 1;
-    player.currentTime = range.start;
-    await waitForFrame(player, signal);
-    check();
+    const position = range.start + cursor;
+    if (player.currentTime !== position) {
+      player.pause();
+      player.currentTime = position;
+      await waitForFrame(player, active);
+      check();
+    }
     context.drawImage(player, 0, 0, canvas.width, canvas.height);
     context.getImageData(0, 0, 1, 1);
-    await player.play();
-    let cursor = 0;
-    while (cursor < length) {
-      const time = await waitForFrame(player, signal, range.start + cursor);
+    if (player.paused) await player.play();
+    while (cursor < length && !active.aborted) {
+      const time = await waitForFrame(player, active, range.start + cursor);
       check();
-      if (player.currentSrc !== currentSrc || player.seeking || time < range.start + cursor - 0.25) {
+      if (player.seeking || time < range.start + cursor - 0.25) {
         throw new Error('视频或播放进度已切换，已停止保存。');
       }
-      if (document.hidden) throw new Error('视频页已隐藏，请保持标签页可见并重新保存。');
       const next = player.ended ? length : Math.min(length, time - range.start);
       if (next <= cursor) continue;
       await frames.add(cursor, next - cursor);
       cursor = next;
+      if (active.aborted) return;
       onProgress?.('播放画面', cursor / length);
       if (cursor < length) context.drawImage(player, 0, 0, canvas.width, canvas.height);
     }
+  }
+
+  document.addEventListener('visibilitychange', visibilityChanged);
+  signal.addEventListener('abort', visibilityChanged);
+  try {
+    while (cursor < length && !signal.aborted) {
+      if (document.hidden) {
+        onProgress?.('播放画面', cursor / length, true);
+        await new Promise(resolve => { wake = resolve; });
+        wake = undefined;
+        continue;
+      }
+      // Each visible interval starts at the end of the last encoded frame.
+      recording = new AbortController();
+      onProgress?.('播放画面', cursor / length);
+      try {
+        await recordVisiblePart(recording.signal);
+      } catch (error) {
+        if (!recording.signal.aborted || error.name !== 'AbortError') throw error;
+      }
+    }
+    if (signal.aborted) throw new Error('已取消保存。');
     frames.close();
   } catch (error) {
     if (error.name === 'SecurityError') throw new Error('浏览器限制了此视频的画面读取。');
     throw error;
   } finally {
-    if (player.isConnected && player.currentSrc === currentSrc && !player.closest('.ad-showing, .ad-interrupting')) {
+    document.removeEventListener('visibilitychange', visibilityChanged);
+    signal.removeEventListener('abort', visibilityChanged);
+    if (recording && canControl()) {
       player.pause();
       player.loop = loop;
       player.playbackRate = playbackRate;
-      player.currentTime = currentTime;
+      if (player.currentTime !== currentTime) player.currentTime = currentTime;
       if (!paused) player.play().catch(() => {});
     }
   }
